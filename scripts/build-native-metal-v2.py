@@ -109,6 +109,21 @@ def find_tool(name: str, extra_paths: tuple[str, ...] = ()) -> str | None:
     return None
 
 
+def sdk_has_mtl_forward_progress_usage(tools: dict[str, str]) -> bool:
+    """Return True if the active macOS SDK declares MTLForwardProgressUsage."""
+    probe = '#import <Metal/Metal.h>\nstatic_assert(sizeof(MTLForwardProgressUsage) > 0, "");\n'
+    res = subprocess.run(
+        [
+            tools["clang++"], "-target", TRIPLE, "-isysroot", tools["sdk"],
+            "-std=c++20", "-x", "objective-c++", "-fsyntax-only", "-",
+        ],
+        input=probe,
+        text=True,
+        capture_output=True,
+    )
+    return res.returncode == 0
+
+
 def resolve_macos_tools(framework: Path) -> dict[str, str]:
     sdk = capture(["xcrun", "--sdk", "macosx", "--show-sdk-path"])
     clang = capture(["xcrun", "--sdk", "macosx", "--find", "clang"])
@@ -472,12 +487,13 @@ def build_native_metal_v2(
             obj,
         ))
 
+    objc_compat_defs = [] if sdk_has_mtl_forward_progress_usage(tools) else ["-DMTLForwardProgressUsage=NSUInteger"]
     objc_obj = obj_dir / "NativeAdrenoMetalV2.o"
     jobs.append((
         [
             tools["clang++"], *common_flags, "-std=c++20",
             "-fno-exceptions", "-fno-objc-exceptions", "-fobjc-arc",
-            "-DNM_V2_HAS_AIR_COMPILER=1", "-DNM_V2_HAS_AIR_CACHE=1",
+            "-DNM_V2_HAS_AIR_COMPILER=1", "-DNM_V2_HAS_AIR_CACHE=1", *objc_compat_defs,
             "-Wno-deprecated-declarations", "-Wno-unused-parameter", "-Wno-missing-field-initializers",
             "-I", schema_inc, "-I", pm4_dir / "include", "-isystem", pm4_dir / "third_party/mesa-registers/generated", "-I", air_dir / "include", "-I", objc_dir,
             "-x", "objective-c++", "-c", mm_file, "-o", objc_obj,
