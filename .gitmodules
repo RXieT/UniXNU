@@ -3,7 +3,7 @@
 	url = https://github.com/UniXNU/ArmCpu.git
 [submodule "drivers/ArmDTPlatform"]
 	path = drivers/ArmDTPlatform
-	url = https://github.com/UniXNU/ArmDTPlatform.git
+	url = https://github.com/RXieT/ArmDTPlatform.git
 [submodule "drivers/ArmVirtPlatform"]
 	path = drivers/ArmVirtPlatform
 	url = https://github.com/UniXNU/ArmVirtPlatform.git
