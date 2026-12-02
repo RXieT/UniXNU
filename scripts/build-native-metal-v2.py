@@ -378,7 +378,7 @@ def build_native_metal_v2(
     driver_rev = prepare_nativemetal_source(source)
     prepare_mesa_compiler_archives(framework, mesa_src, mesa_build, tools)
 
-    schema_inc = source / "schema/c/include"
+    schema_inc = source / "schema/include"
     pm4_dir = source / "cpp/pm4-a740"
     air_dir = source / "cpp/air-to-nir"
     objc_dir = source / "objc/NativeAdrenoMetalV2"
@@ -430,7 +430,7 @@ def build_native_metal_v2(
         src = pm4_dir / "src" / name
         obj = obj_dir / f"pm4_{src.stem}.o"
         pm4_objs.append(obj)
-        jobs.append(([tools["clang++"], *common_flags, "-std=c++20", "-Wall", "-Wextra", "-Werror", *pm4_inc, "-c", src, "-o", obj], obj))
+        jobs.append(([tools["clang++"], *common_flags, "-std=c++20", "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Werror", *pm4_inc, "-c", src, "-o", obj], obj))
 
     mesa_inc = [
         "-isystem", mesa_src / "include",
@@ -479,7 +479,7 @@ def build_native_metal_v2(
             "-fno-exceptions", "-fno-objc-exceptions", "-fobjc-arc",
             "-DNM_V2_HAS_AIR_COMPILER=1", "-DNM_V2_HAS_AIR_CACHE=1",
             "-Wno-deprecated-declarations", "-Wno-unused-parameter", "-Wno-missing-field-initializers",
-            "-I", schema_inc, "-I", pm4_dir / "include", "-I", air_dir / "include", "-I", objc_dir,
+            "-I", schema_inc, "-I", pm4_dir / "include", "-isystem", pm4_dir / "third_party/mesa-registers/generated", "-I", air_dir / "include", "-I", objc_dir,
             "-x", "objective-c++", "-c", mm_file, "-o", objc_obj,
         ],
         objc_obj,
@@ -512,7 +512,7 @@ def build_native_metal_v2(
         "-Wl,-dead_strip", f"-Wl,-map,{link_map}",
         "-lobjc", "-lc++", "-lz", "-lm",
         "-framework", "Foundation", "-framework", "CoreFoundation",
-        "-framework", "Metal", "-framework", "IOSurface", "-framework", "IOKit",
+        "-framework", "Metal", "-framework", "IOSurface", "-framework", "IOKit", "-framework", "OSLog",
         "-F", f"{tools['sdk']}/System/Library/PrivateFrameworks", "-framework", "IOGPU",
         "-o", exe,
     ])
