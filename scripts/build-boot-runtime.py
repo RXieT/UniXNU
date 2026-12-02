@@ -335,8 +335,15 @@ def main():
                            '--build', request['build'], *(['--skip-setup'] if request.get('skip_setup') else []))
                 if addon is None and want_addon:
                     prime_list = make_prime_list(request, work, mount) if request['target'] == 'macos27' else None
-                    plugin = build_plugin(request['target'])
+                    native_gpu = request.get('gpu_backend') == 'native' and request['target'] == 'macos27'
+                    if native_gpu:
+                        plugin = ROOT / 'build/adreno-metal-plugin-macos27'
+                        script('build-native-metal-v2.py', '--out', plugin)
+                    else:
+                        plugin = build_plugin(request['target'])
                     extra = []
+                    if native_gpu:
+                        extra += ['--allow-no-shader-cache']
                     if prime_list is not None:
                         extra += ['--prime-list', prime_list]
                     for profile in request.get('wallpapers', []):
@@ -504,15 +511,16 @@ def main():
         if request.get('target') == 'macos27' and addon is not None:
             jobs = work / 'desktop-jobs'
             jobs.mkdir()
-            command = ("source='/System/Library/Extensions/Shader Cache.app'; "
-                       "[ -d \"$source\" ] || source='/Library/GPUBundles/Shader Cache.app'; "
-                       "destination='/Applications/Shader Cache.app'; "
-                       '[ -d "$source" ] || exit 1; /bin/mkdir -p /Applications; '
-                       'if [ -L "$destination" ] || [ ! -e "$destination" ]; then '
-                       '/bin/ln -sfn "$source" "$destination"; fi')
-            (jobs / 'org.unixnu.shader-cache.install.plist').write_bytes(plistlib.dumps(dict(
-                Label='org.unixnu.shader-cache.install', RunAtLoad=True,
-                ProgramArguments=['/bin/sh', '-c', command]), fmt=plistlib.FMT_XML))
+            if request.get('gpu_backend') != 'native':
+                command = ("source='/System/Library/Extensions/Shader Cache.app'; "
+                           "[ -d \"$source\" ] || source='/Library/GPUBundles/Shader Cache.app'; "
+                           "destination='/Applications/Shader Cache.app'; "
+                           '[ -d "$source" ] || exit 1; /bin/mkdir -p /Applications; '
+                           'if [ -L "$destination" ] || [ ! -e "$destination" ]; then '
+                           '/bin/ln -sfn "$source" "$destination"; fi')
+                (jobs / 'org.unixnu.shader-cache.install.plist').write_bytes(plistlib.dumps(dict(
+                    Label='org.unixnu.shader-cache.install', RunAtLoad=True,
+                    ProgramArguments=['/bin/sh', '-c', command]), fmt=plistlib.FMT_XML))
             if not test_scripts:
                 (jobs / 'org.unixnu.icon-cache.generation.plist').write_bytes(
                     plistlib.dumps(icon_cache_job(), fmt=plistlib.FMT_XML))
