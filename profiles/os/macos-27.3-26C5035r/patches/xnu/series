@@ -65,3 +65,4 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
 ../xnu-12377/macos-corebrightness-physical-blcontrol.patch
 ../xnu-12377/macos-dyld-16k-image-alignment.patch
 ../xnu-12377/macos-music-bridge-inject.patch
+../xnu-12377/macos-clean-gop-handoff.patch
