@@ -831,6 +831,11 @@ if not stamp.exists() or stamp.read_text() != identity:
     directory.mkdir(parents=True, exist_ok=True)
     stamp.write_text(identity)
 PY
+if [ "$XNU_ARCH_STRING" = arm64e ] && [ "$(uname -s)" = Darwin ]; then
+  if ! xcrun --sdk "${XNU_SDKROOT:-iphoneos}" clang -arch arm64e -miphoneos-version-min="$IOS_VERSION" -dM -E - </dev/null 2>/dev/null | grep -q '__ARM_ARCH_8_2__'; then
+    EXTRA_CFLAGS="$EXTRA_CFLAGS -D__ARM_ARCH_8_2__=1"
+  fi
+fi
 EXTRA_CFLAGS="$EXTRA_CFLAGS -DXNU_BOOT_PROGRESS=$BOOT_PROGRESS"
 make -C .cache/xnu-work "${XNU_BUILD_TARGET:-build}" SDKROOT="${XNU_SDKROOT:-iphoneos}" ARCH_CONFIGS=ARM64 \
   MACHINE_CONFIGS=BCM2837 KERNEL_CONFIGS=DEVELOPMENT \
