@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 NATIVEMETAL_REPO = "https://github.com/zus12873/NativeMetal.git"
-NATIVEMETAL_COMMIT = "f3ee25430be1c79b3307ff1e874ab0ca44a5b78e"
+NATIVEMETAL_COMMIT = "20258a05af5c5648b0feb28f51e0792678073c11"
 EXPECTED_MESA_COMMIT = "85fda3b36405bcaea8bffc64aa4f2651dc90770d"
 TRIPLE = "arm64e-apple-macos27.0"
 RUST_TRIPLE = "arm64e-apple-darwin"
