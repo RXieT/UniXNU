@@ -51,7 +51,7 @@
 	url = https://github.com/UniXNU/ArmSmmu4K.git
 [submodule "kits/XnuPrelink"]
 	path = kits/XnuPrelink
-	url = https://github.com/RXieT/XnuPrelink.git
+	url = https://github.com/UniXNU/XnuPrelink.git
 [submodule "kits/VerifiedRoot"]
 	path = kits/VerifiedRoot
 	url = https://github.com/UniXNU/VerifiedRoot.git
