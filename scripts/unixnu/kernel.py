@@ -252,6 +252,17 @@ def build(ctx, modules):
         for name in ('git', 'make', 'clang', 'cmake', 'ninja', 'unifdef'):
             tool(name, 'brew install ' + name)
         tool('xcodebuild', 'the kernel step builds with the Xcode iphoneos SDK')
+        import subprocess
+        probe = subprocess.run(
+            ['xcrun', '--sdk', 'iphoneos', 'clang', '-Werror', '-Wno-unnecessary-virtual-specifier',
+             '-x', 'c', '-c', '/dev/null', '-o', '/dev/null'],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        if probe.returncode != 0:
+            existing = env.get('CCC_OVERRIDE_OPTIONS', '').strip()
+            env['CCC_OVERRIDE_OPTIONS'] = (
+                (existing + ' +-Wno-unknown-warning-option') if existing else '# +-Wno-unknown-warning-option'
+            )
     env.update(xnu_env(ctx))
     env.update(version_env(modules, ctx))
     if ctx.schema_version == 2:
