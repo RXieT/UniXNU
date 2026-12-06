@@ -16,8 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-NATIVEMETAL_REPO = "https://github.com/zus12873/NativeMetal.git"
-NATIVEMETAL_COMMIT = "20258a05af5c5648b0feb28f51e0792678073c11"
+NATIVEMETAL_REPO = "https://github.com/UniXNU/NativeMetal.git"
+NATIVEMETAL_COMMIT = "f884d7ea60213e366d6b3da4d3427ac151b41ad2"
 EXPECTED_MESA_COMMIT = "85fda3b36405bcaea8bffc64aa4f2651dc90770d"
 TRIPLE = "arm64e-apple-macos27.0"
 RUST_TRIPLE = "arm64e-apple-darwin"
@@ -169,7 +169,7 @@ def resolve_macos_tools(framework: Path) -> dict[str, str]:
 
 
 def prepare_nativemetal_source(source: Path) -> str:
-    """Checkout pinned NativeMetal commit (PR #61-#63)."""
+    """Checkout pinned NativeMetal commit (UniXNU/NativeMetal main, PR #65-#68)."""
     if (source / ".git").exists():
         try:
             if capture(["git", "-C", source, "rev-parse", "HEAD"]) == NATIVEMETAL_COMMIT:
