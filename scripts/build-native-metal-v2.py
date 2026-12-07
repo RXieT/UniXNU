@@ -168,11 +168,31 @@ def resolve_macos_tools(framework: Path) -> dict[str, str]:
     }
 
 
+def patch_nativemetal_source(source: Path) -> None:
+    """Fix upstream UniXNU/NativeMetal f884d7e renderCommandEncoderWithDescriptor typo (desc vs descriptor)."""
+    mm_path = source / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm"
+    text = mm_path.read_text(encoding="utf-8")
+    broken = (
+        "        SEL glModeSel = sel_registerName(\"openGLModeEnabled\");\n"
+        "        if (descriptor && [descriptor respondsToSelector:glModeSel]) {\n"
+        "            enc->_passOpenGLModeEnabled = ((BOOL (*)(id, SEL))objc_msgSend)(descriptor, glModeSel);"
+    )
+    fixed = (
+        "        SEL glModeSel = sel_registerName(\"openGLModeEnabled\");\n"
+        "        if (desc && [desc respondsToSelector:glModeSel]) {\n"
+        "            enc->_passOpenGLModeEnabled = ((BOOL (*)(id, SEL))objc_msgSend)(desc, glModeSel);"
+    )
+    if broken in text:
+        require(text.count(broken) == 1, "Expected single glModeSel descriptor typo occurrence")
+        mm_path.write_text(text.replace(broken, fixed, 1), encoding="utf-8")
+
+
 def prepare_nativemetal_source(source: Path) -> str:
     """Checkout pinned NativeMetal commit (UniXNU/NativeMetal main, PR #65-#68)."""
     if (source / ".git").exists():
         try:
             if capture(["git", "-C", source, "rev-parse", "HEAD"]) == NATIVEMETAL_COMMIT:
+                patch_nativemetal_source(source)
                 return NATIVEMETAL_COMMIT
         except subprocess.CalledProcessError:
             pass
@@ -185,6 +205,7 @@ def prepare_nativemetal_source(source: Path) -> str:
     run(["git", "-C", source, "checkout", "--quiet", "--detach", "FETCH_HEAD"])
     actual = capture(["git", "-C", source, "rev-parse", "HEAD"])
     require(actual == NATIVEMETAL_COMMIT, f"Unexpected NativeMetal HEAD {actual}")
+    patch_nativemetal_source(source)
     return actual
 
 
