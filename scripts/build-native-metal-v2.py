@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 NATIVEMETAL_REPO = "https://github.com/UniXNU/NativeMetal.git"
-NATIVEMETAL_COMMIT = "f884d7ea60213e366d6b3da4d3427ac151b41ad2"
+NATIVEMETAL_COMMIT = "b17c4b77bed15a6de105e2e8712ad1bd095e19e8"
 EXPECTED_MESA_COMMIT = "85fda3b36405bcaea8bffc64aa4f2651dc90770d"
 TRIPLE = "arm64e-apple-macos27.0"
 RUST_TRIPLE = "arm64e-apple-darwin"
@@ -169,26 +169,72 @@ def resolve_macos_tools(framework: Path) -> dict[str, str]:
 
 
 def patch_nativemetal_source(source: Path) -> None:
-    """Fix upstream UniXNU/NativeMetal f884d7e renderCommandEncoderWithDescriptor typo (desc vs descriptor)."""
+    """Apply macOS 27.3 safety fixes to pinned NativeMetal PR #66 (b17c4b7) from PR #69 (bd92010e):
+    1) Default nm_v2_single_sample_enabled() to NO (opt-in via NATIVE_METAL_SINGLE_SAMPLE=1).
+    2) Gate destructive _purgeVolatileResourcesForce:/Volatile BO unmapping behind opt-in
+       NATIVE_METAL_ENABLE_VOLATILE_PURGE=1.
+    """
     mm_path = source / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm"
     text = mm_path.read_text(encoding="utf-8")
-    broken = (
-        "        SEL glModeSel = sel_registerName(\"openGLModeEnabled\");\n"
-        "        if (descriptor && [descriptor respondsToSelector:glModeSel]) {\n"
-        "            enc->_passOpenGLModeEnabled = ((BOOL (*)(id, SEL))objc_msgSend)(descriptor, glModeSel);"
+
+    # 1) Default single_sample to NO (same logic as UniXNU/NativeMetal PR #69 bd92010e)
+    ss_old = (
+        "static inline BOOL nm_v2_single_sample_enabled(void) {\n"
+        "    const char *env = getenv(\"NATIVE_METAL_SINGLE_SAMPLE\");\n"
+        "    return (env != nullptr && strcmp(env, \"0\") == 0) ? NO : YES;\n"
+        "}"
     )
-    fixed = (
-        "        SEL glModeSel = sel_registerName(\"openGLModeEnabled\");\n"
-        "        if (desc && [desc respondsToSelector:glModeSel]) {\n"
-        "            enc->_passOpenGLModeEnabled = ((BOOL (*)(id, SEL))objc_msgSend)(desc, glModeSel);"
+    ss_new = (
+        "static inline BOOL nm_v2_volatile_backing_purge_enabled(void) {\n"
+        "    static const BOOL sEnabled = []() {\n"
+        "        const char *e = getenv(\"NATIVE_METAL_ENABLE_VOLATILE_PURGE\");\n"
+        "        return (e && e[0] != '\\0' && e[0] != '0') ? YES : NO;\n"
+        "    }();\n"
+        "    return sEnabled;\n"
+        "}\n"
+        "static inline BOOL nm_v2_single_sample_enabled(void) {\n"
+        "    const char *env = getenv(\"NATIVE_METAL_SINGLE_SAMPLE\");\n"
+        "    return (env != nullptr && env[0] != '\\0' && strcmp(env, \"0\") != 0) ? YES : NO;\n"
+        "}"
     )
-    if broken in text:
-        require(text.count(broken) == 1, "Expected single glModeSel descriptor typo occurrence")
-        mm_path.write_text(text.replace(broken, fixed, 1), encoding="utf-8")
+    if "nm_v2_volatile_backing_purge_enabled" not in text:
+        require(text.count(ss_old) == 1, "Expected single nm_v2_single_sample_enabled definition")
+        text = text.replace(ss_old, ss_new, 1)
+
+    # 2) Guard _purgeVolatileResourcesForce: behind opt-in env
+    pv_old = "- (uint64_t)_purgeVolatileResourcesForce:(BOOL)force atNs:(uint64_t)nowNs {\n    NSArray *snapshot = nil;"
+    pv_new = (
+        "- (uint64_t)_purgeVolatileResourcesForce:(BOOL)force atNs:(uint64_t)nowNs {\n"
+        "    if (!nm_v2_volatile_backing_purge_enabled()) return UINT64_MAX;\n"
+        "    NSArray *snapshot = nil;"
+    )
+    if pv_new not in text:
+        require(text.count(pv_old) == 1, "Expected single _purgeVolatileResourcesForce: definition")
+        text = text.replace(pv_old, pv_new, 1)
+
+    # 3) Guard buffer & texture _isPurgeableEligibleLocked behind opt-in env
+    elig_old = "- (BOOL)_isPurgeableEligibleLocked {\n    return (!"
+    elig_new = (
+        "- (BOOL)_isPurgeableEligibleLocked {\n"
+        "    if (!nm_v2_volatile_backing_purge_enabled()) return NO;\n"
+        "    return (!"
+    )
+    if "if (!nm_v2_volatile_backing_purge_enabled()) return NO;" not in text:
+        require(text.count(elig_old) == 2, "Expected 2 _isPurgeableEligibleLocked definitions (Buffer + Texture)")
+        text = text.replace(elig_old, elig_new)
+
+    # 4) Guard heap emptyHeap volatile unmap behind opt-in env
+    heap_old = "const BOOL emptyHeap = (_usedBytes == 0ULL && _res.token_id != 0 &&"
+    heap_new = "const BOOL emptyHeap = nm_v2_volatile_backing_purge_enabled() && (_usedBytes == 0ULL && _res.token_id != 0 &&"
+    if heap_new not in text:
+        require(text.count(heap_old) == 4, "Expected 4 emptyHeap checks in NMV2Heap")
+        text = text.replace(heap_old, heap_new)
+
+    mm_path.write_text(text, encoding="utf-8")
 
 
 def prepare_nativemetal_source(source: Path) -> str:
-    """Checkout pinned NativeMetal commit (UniXNU/NativeMetal main, PR #65-#68)."""
+    """Checkout pinned NativeMetal commit (UniXNU/NativeMetal PR #66 + PR #69 safety guards)."""
     if (source / ".git").exists():
         try:
             if capture(["git", "-C", source, "rev-parse", "HEAD"]) == NATIVEMETAL_COMMIT:
