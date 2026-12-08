@@ -324,14 +324,18 @@ def build_fingerprint_runtime(request, addon, work, out):
     if not builder.is_file():
         raise ValueError('selected device has no fingerprint runtime builder')
     firmware = work / 'fingerprint-firmware'
-    run(sys.executable, Path(request['device']) / 'scripts/stage-fingerprint-firmware.py', firmware)
+    fw_dir = Path(request['device']) / '.cache/firmware/qcom/sm8550/sheng'
+    has_fp_fw = (fw_dir / 'fpcsheng.mbn').is_file() and (fw_dir / 'keymint.mbn').is_file()
+    if has_fp_fw:
+        run(sys.executable, Path(request['device']) / 'scripts/stage-fingerprint-firmware.py', firmware)
     run(sys.executable, builder, fingerprint)
     jobs = work / 'fingerprint-jobs'
     jobs.mkdir()
     shutil.copy2(fingerprint / 'org.unixnu.sheng-fingerprint.plist', jobs)
     candidate = work / 'fingerprint-addon.bin'
+    extra_dirs = ['firmware', firmware / 'firmware'] if has_fp_fw else []
     script('addon-add-dir.py', addon, candidate, 'fingerprint', fingerprint,
-                   'Library/LaunchDaemons', jobs, 'firmware', firmware / 'firmware')
+                   'Library/LaunchDaemons', jobs, *extra_dirs)
     addon = out / 'fingerprint-addon.bin'
     candidate.replace(addon)
     return addon
@@ -555,6 +559,17 @@ def main():
             if not test_scripts:
                 (jobs / 'org.unixnu.icon-cache.generation.plist').write_bytes(
                     plistlib.dumps(icon_cache_job(), fmt=plistlib.FMT_XML))
+                # From onepluspad-2pro-macos (d5f2616): disable macOS OS update polling/downloads on non-Apple boot.
+                su_cmd = (
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false; "
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false; "
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false; "
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate ConfigDataInstall -bool true; "
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool true"
+                )
+                (jobs / 'org.unixnu.perf-defaults.plist').write_bytes(plistlib.dumps(dict(
+                    Label='org.unixnu.perf-defaults', RunAtLoad=True,
+                    ProgramArguments=['/bin/sh', '-c', su_cmd]), fmt=plistlib.FMT_XML))
             directories = ['Library/LaunchDaemons', jobs]
             manual = work / 'desktop-share'
             manual.mkdir()
