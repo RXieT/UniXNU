@@ -16,8 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-NATIVEMETAL_REPO = "https://github.com/UniXNU/NativeMetal.git"
-NATIVEMETAL_COMMIT = "e6fc48081f8ccf01c17d11fe4aabb98128549158"
+NATIVEMETAL_REPO = "https://github.com/RXieT/NativeMetal.git"
+NATIVEMETAL_COMMIT = "2dcc8497414955abeda5098d5f79a05ce5f36d8a"
 EXPECTED_MESA_COMMIT = "85fda3b36405bcaea8bffc64aa4f2651dc90770d"
 TRIPLE = "arm64e-apple-macos27.0"
 RUST_TRIPLE = "arm64e-apple-darwin"
@@ -169,198 +169,14 @@ def resolve_macos_tools(framework: Path) -> dict[str, str]:
 
 
 def patch_nativemetal_source(source: Path) -> None:
-    """Apply macOS 27.3 compile, safety, and A740/NIR optimizations to upstream NativeMetal main (e6fc480):
-    1) Guard any remaining NMV2Heap emptyHeap checks behind NATIVE_METAL_ENABLE_VOLATILE_PURGE=1.
-    2) Enable A740 1x sysmem default (sPreferSysmem1xA740 + post_color_tile_limit=1) from breezeczz/NativeMetal fca6962
-       (verified on SM8550 Adreno 740, kill-switch NATIVE_METAL_PREFER_SYSMEM_1X=0).
-    3) Add opt_undef_phi_cycles NIR pass from breezeczz/UniXNU-caihong cc0a82e to eliminate
-       uninitialized SP register reads in structured-CFG shaders (e.g. VideoToolbox).
-    """
-    mm_path = source / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm"
-    text = mm_path.read_text(encoding="utf-8")
-
-    # Guard remaining heap emptyHeap volatile unmap checks behind opt-in env
-    heap_old = "const BOOL emptyHeap = (_usedBytes == 0ULL && _res.token_id != 0 &&"
-    heap_new = "const BOOL emptyHeap = nm_v2_volatile_backing_purge_enabled() && (_usedBytes == 0ULL && _res.token_id != 0 &&"
-    if heap_old in text:
-        text = text.replace(heap_old, heap_new)
-    mm_path.write_text(text, encoding="utf-8")
-
-    # 2) A740 1x sysmem default in cpp/pm4-a740/src/emitter.cpp (breezeczz/NativeMetal fca6962)
-    emitter_path = source / "cpp/pm4-a740/src/emitter.cpp"
-    et = emitter_path.read_text(encoding="utf-8")
-    sysmem_old = (
-        "                        static const bool sPreferSysmem1xA740 = []() {\n"
-        "                            const char *e = getenv(\"NATIVE_METAL_PREFER_SYSMEM_1X\");\n"
-        "                            return e && e[0] != '\\0' && e[0] != '0';\n"
-        "                        }();"
-    )
-    sysmem_new = (
-        "                        static const bool sPreferSysmem1xA740 = []() {\n"
-        "                            const char *e = getenv(\"NATIVE_METAL_PREFER_SYSMEM_1X\");\n"
-        "                            return !(e && e[0] == '0' && e[1] == '\\0');\n"
-        "                        }();"
-    )
-    if sysmem_old in et:
-        et = et.replace(sysmem_old, sysmem_new, 1)
-
-    post_old = (
-        "                        const bool a740_high_tile_color_demote =\n"
-        "                            limits.chip_id == NM_ADRENO740_CHIP_ID &&\n"
-        "                            !sPreferGmemTiled1x &&\n"
-        "                            (rp.sample_count ? rp.sample_count : 1u) == 1u &&\n"
-        "                            !is_fb_fetch_pass &&\n"
-        "                            (gmem_active_tiles > 4u) &&"
-    )
-    post_new = (
-        "                        static const bool sPreferSysmem1xPost = []() {\n"
-        "                            const char *e = getenv(\"NATIVE_METAL_PREFER_SYSMEM_1X\");\n"
-        "                            return !(e && e[0] == '0' && e[1] == '\\0');\n"
-        "                        }();\n"
-        "                        const uint32_t post_color_tile_limit = sPreferSysmem1xPost ? 1u : 4u;\n"
-        "                        const bool a740_high_tile_color_demote =\n"
-        "                            limits.chip_id == NM_ADRENO740_CHIP_ID &&\n"
-        "                            !sPreferGmemTiled1x &&\n"
-        "                            (rp.sample_count ? rp.sample_count : 1u) == 1u &&\n"
-        "                            !is_fb_fetch_pass &&\n"
-        "                            (gmem_active_tiles > post_color_tile_limit) &&"
-    )
-    if post_old in et:
-        et = et.replace(post_old, post_new, 1)
-    emitter_path.write_text(et, encoding="utf-8")
-
-    # 3) opt_undef_phi_cycles NIR pass in cpp/air-to-nir/src/ir3_pipeline.cpp (breezeczz/UniXNU-caihong cc0a82e)
-    ir3_path = source / "cpp/air-to-nir/src/ir3_pipeline.cpp"
-    it = ir3_path.read_text(encoding="utf-8")
-    if "opt_undef_phi_cycles" not in it:
-        anchor = "bool run_frontend_nir_passes(nir_shader *nir, std::string &budget_err) {"
-        require(anchor in it, "Expected run_frontend_nir_passes in ir3_pipeline.cpp")
-        pass_code = """bool is_undef_forwarding_alu(nir_op op) {
-    if (nir_op_is_selection(op) || nir_op_is_vec_or_mov(op)) return true;
-    switch (op) {
-        case nir_op_pack_32_2x16:
-        case nir_op_pack_32_2x16_split:
-        case nir_op_pack_32_4x8:
-        case nir_op_pack_32_4x8_split:
-        case nir_op_pack_64_2x32:
-        case nir_op_pack_64_2x32_split:
-        case nir_op_pack_64_4x16:
-        case nir_op_unpack_32_2x16:
-        case nir_op_unpack_32_2x16_split_x:
-        case nir_op_unpack_32_2x16_split_y:
-        case nir_op_unpack_32_4x8:
-        case nir_op_unpack_64_2x32:
-        case nir_op_unpack_64_2x32_split_x:
-        case nir_op_unpack_64_2x32_split_y:
-        case nir_op_unpack_64_4x16:
-            return true;
-        default:
-            return false;
-    }
-}
-
-bool opt_undef_phi_cycles(nir_shader *nir) {
-    bool any_progress = false;
-    nir_foreach_function_impl (impl, nir) {
-        nir_index_ssa_defs(impl);
-        const uint32_t num_defs = impl->ssa_alloc;
-        if (num_defs == 0u) continue;
-
-        std::vector<uint8_t> is_undef(num_defs, 0u);
-        std::vector<nir_instr *> candidates;
-        candidates.reserve(64u);
-
-        nir_foreach_block (block, impl) {
-            nir_foreach_instr (instr, block) {
-                if (instr->type == nir_instr_type_undef) {
-                    nir_undef_instr *u = nir_instr_as_undef(instr);
-                    if (u->def.index < num_defs) is_undef[u->def.index] = 1u;
-                } else if (instr->type == nir_instr_type_phi) {
-                    nir_phi_instr *phi = nir_instr_as_phi(instr);
-                    if (phi->def.index < num_defs && !exec_list_is_empty(&phi->srcs)) {
-                        is_undef[phi->def.index] = 1u;
-                        candidates.push_back(instr);
-                    }
-                } else if (instr->type == nir_instr_type_alu) {
-                    nir_alu_instr *alu = nir_instr_as_alu(instr);
-                    if (alu->def.index < num_defs && is_undef_forwarding_alu(alu->op)) {
-                        is_undef[alu->def.index] = 1u;
-                        candidates.push_back(instr);
-                    }
-                }
-            }
-        }
-
-        if (candidates.empty()) continue;
-
-        bool changed = true;
-        while (changed) {
-            changed = false;
-            for (nir_instr *instr : candidates) {
-                if (instr->type == nir_instr_type_phi) {
-                    nir_phi_instr *phi = nir_instr_as_phi(instr);
-                    if (!is_undef[phi->def.index]) continue;
-                    nir_foreach_phi_src (src, phi) {
-                        if (!src->src.ssa || src->src.ssa->index >= num_defs ||
-                            !is_undef[src->src.ssa->index]) {
-                            is_undef[phi->def.index] = 0u;
-                            changed = true;
-                            break;
-                        }
-                    }
-                } else {
-                    nir_alu_instr *alu = nir_instr_as_alu(instr);
-                    if (!is_undef[alu->def.index]) continue;
-                    const unsigned n = nir_op_infos[alu->op].num_inputs;
-                    const unsigned start = nir_op_is_selection(alu->op) ? 1u : 0u;
-                    for (unsigned i = start; i < n; ++i) {
-                        nir_def *s = alu->src[i].src.ssa;
-                        if (!s || s->index >= num_defs || !is_undef[s->index]) {
-                            is_undef[alu->def.index] = 0u;
-                            changed = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        bool impl_progress = false;
-        nir_builder b = nir_builder_at(nir_before_impl(impl));
-        for (nir_instr *instr : candidates) {
-            nir_def *def = (instr->type == nir_instr_type_phi)
-                               ? &nir_instr_as_phi(instr)->def
-                               : &nir_instr_as_alu(instr)->def;
-            if (!is_undef[def->index]) continue;
-            b.cursor = nir_before_impl(impl);
-            nir_def *u = nir_undef(&b, def->num_components, def->bit_size);
-            nir_def_rewrite_uses(def, u);
-            nir_instr_remove(instr);
-            impl_progress = true;
-        }
-        if (impl_progress) {
-            nir_progress(true, impl, nir_metadata_control_flow);
-            any_progress = true;
-        }
-    }
-    return any_progress;
-}
-
-"""
-        it = it.replace(anchor, pass_code + anchor, 1)
-        call_old = "        progress |= nir_opt_remove_phis(nir);\n        progress |= nir_opt_undef(nir);"
-        call_new = "        progress |= nir_opt_remove_phis(nir);\n        progress |= opt_undef_phi_cycles(nir);\n        progress |= nir_opt_undef(nir);"
-        require(call_old in it, "Expected nir_opt_remove_phis loop 1 in ir3_pipeline.cpp")
-        it = it.replace(call_old, call_new, 1)
-        call2_old = "                progress |= nir_opt_remove_phis(nir);\n                progress |= nir_opt_undef(nir);"
-        call2_new = "                progress |= nir_opt_remove_phis(nir);\n                progress |= opt_undef_phi_cycles(nir);\n                progress |= nir_opt_undef(nir);"
-        require(call2_old in it, "Expected nir_opt_remove_phis loop 2 in ir3_pipeline.cpp")
-        it = it.replace(call2_old, call2_new, 1)
-        ir3_path.write_text(it, encoding="utf-8")
+    """All macOS 27.3 A740/8GB optimizations (PR #71 FastSync/LRZ/ASTC/HUD/reflected masks +
+    fca69623 A740 1x sysmem, UBWC >=16K slab routing, WC large RT IOSurfaces + 8GB adaptive
+    idle pools + emptyHeap volatile purge guard) are committed directly in NATIVEMETAL_COMMIT."""
+    _ = source
 
 
 def prepare_nativemetal_source(source: Path) -> str:
-    """Checkout pinned NativeMetal commit (UniXNU/NativeMetal PR #66 + PR #69 safety guards)."""
+    """Checkout pinned NativeMetal commit (PR #71 + SM8550 A740/8GB v3 optimizations)."""
     if (source / ".git").exists():
         try:
             if capture(["git", "-C", source, "rev-parse", "HEAD"]) == NATIVEMETAL_COMMIT:
