@@ -565,7 +565,9 @@ def main():
                     "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false; "
                     "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates -bool false; "
                     "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate ConfigDataInstall -bool true; "
-                    "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool true"
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool true; "
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.SubmitDiagInfo AutoSubmit -bool false; "
+                    "/usr/bin/defaults write /Library/Preferences/com.apple.CrashReporter DialogType none"
                 )
                 (jobs / 'org.unixnu.perf-defaults.plist').write_bytes(plistlib.dumps(dict(
                     Label='org.unixnu.perf-defaults', RunAtLoad=True,
