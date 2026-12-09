@@ -50,3 +50,19 @@ index d8efa0e..2503e85 100644
  #  VM_DEBUG =       [ VM_BASE dynamic_codesigning ubsan_minimal VM_EXTRA_DEV ]
  #  VM_KASAN =       [ VM_BASE dynamic_codesigning config_kasan config_ubsan config_kcov config_ksancov kernel_tagging kernel_tbi]
  #  SECURITY_BASE =    [ config_macf config_audit kernel_integrity config_csr config_csr_from_dt config_secure_bsd_root config_supplemental_signatures second_static_trust_cache reslide_shared_cache ]
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index 9edf8c5..f08e61e 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -10394,7 +10394,11 @@ zone_leaks(const char * zoneName, uint32_t nameLen, leak_site_proc proc)
+ 
+ 	zone_unlock(zone);
+ 
++#if IOTRACKING
+ 	zone_leaks_scan(array, count, (uint32_t)zone_elem_outer_size(zone), &found);
++#else
++	found = 0;
++#endif
+ 	assert(found <= count);
+ 
+ 	for (idx = 0; idx < count; idx++) {
